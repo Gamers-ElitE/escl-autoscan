@@ -61,7 +61,7 @@ class FakeEsclClient:
 
 def _make_settings(consume_dir: Path, **overrides) -> Settings:
     base = dict(
-        printer_url="https://192.168.40.142",
+        printer_url="https://192.168.1.100",
         consume_dir=consume_dir,
         poll_interval=4.0,
         offline_poll_interval=30.0,

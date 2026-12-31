@@ -21,7 +21,7 @@ Schlankes, Docker-fähiges Python-Projekt (`FastAPI` + `uvicorn` + `httpx` + `im
 
 | Variable | Default | Beschreibung |
 | --- | --- | --- |
-| `PRINTER_URL` | `https://192.168.40.142` | Basis-URL des HP OfficeJet 8010 |
+| `PRINTER_URL` | `https://192.168.1.100` | Basis-URL des eSCL-Druckers (z. B. HP OfficeJet 8010) |
 | `CONSUME_DIR` | `/consume` | Ausgabeordner im Container |
 | `HOST_CONSUME_DIR` | `./consume` | Pfad zum Paperless-ngx `consume`-Ordner auf dem Host |
 | `PUID` / `PGID` | `1000` / `1000` | Benutzer-/Gruppen-ID im Container für Dateirechte im `consume`-Ordner |

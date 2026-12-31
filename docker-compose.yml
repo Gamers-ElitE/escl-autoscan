@@ -7,7 +7,7 @@ services:
     ports:
       - "${PORT:-8080}:8000"
     environment:
-      PRINTER_URL: "${PRINTER_URL:-https://192.168.40.142}"
+      PRINTER_URL: "${PRINTER_URL:-https://192.168.1.100}"
       CONSUME_DIR: "${CONSUME_DIR:-/consume}"
       POLL_INTERVAL: "${POLL_INTERVAL:-4.0}"
       OFFLINE_POLL_INTERVAL: "${OFFLINE_POLL_INTERVAL:-30.0}"

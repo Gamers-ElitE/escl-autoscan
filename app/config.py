@@ -138,7 +138,7 @@ class Settings:
 
     @classmethod
     def from_env(cls) -> "Settings":
-        printer_url = os.getenv("PRINTER_URL", "https://192.168.40.142").strip().rstrip("/")
+        printer_url = os.getenv("PRINTER_URL", "https://192.168.1.100").strip().rstrip("/")
         consume_dir = Path(os.getenv("CONSUME_DIR", "/consume").strip())
         poll_interval = _parse_float(os.getenv("POLL_INTERVAL"), default=4.0, minimum=0.5)
         offline_poll_interval = _parse_float(

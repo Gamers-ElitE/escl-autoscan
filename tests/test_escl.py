@@ -47,21 +47,21 @@ def test_parse_make_and_model():
     ("location", "expected"),
     [
         (
-            "http://HP3822E2998DC0.local/eSCL/ScanJobs/abc-123",
-            "https://192.168.40.142/eSCL/ScanJobs/abc-123",
+            "http://hp-printer.local/eSCL/ScanJobs/abc-123",
+            "https://192.168.1.100/eSCL/ScanJobs/abc-123",
         ),
         (
-            "http://192.168.40.142:80/eSCL/ScanJobs/abc-123/",
-            "https://192.168.40.142/eSCL/ScanJobs/abc-123",
+            "http://192.168.1.100:80/eSCL/ScanJobs/abc-123/",
+            "https://192.168.1.100/eSCL/ScanJobs/abc-123",
         ),
         (
             "/eSCL/ScanJobs/abc-123",
-            "https://192.168.40.142/eSCL/ScanJobs/abc-123",
+            "https://192.168.1.100/eSCL/ScanJobs/abc-123",
         ),
     ],
 )
 def test_normalize_job_location(location: str, expected: str):
-    assert normalize_job_location("https://192.168.40.142", location) == expected
+    assert normalize_job_location("https://192.168.1.100", location) == expected
 
 
 def test_build_scan_settings_xml():
@@ -87,7 +87,7 @@ async def test_scan_pages_success_with_503_retry():
         if request.method == "POST" and request.url.path == "/eSCL/ScanJobs":
             return httpx.Response(
                 201,
-                headers={"Location": "http://HP3822E2998DC0.local/eSCL/ScanJobs/job-1"},
+                headers={"Location": "http://hp-printer.local/eSCL/ScanJobs/job-1"},
             )
         if request.method == "GET" and request.url.path == "/eSCL/ScanJobs/job-1/NextDocument":
             return next_responses.pop(0)
@@ -96,7 +96,7 @@ async def test_scan_pages_success_with_503_retry():
     transport = httpx.MockTransport(handler)
     async with httpx.AsyncClient(transport=transport) as http_client:
         escl = EsclClient(
-            "https://192.168.40.142",
+            "https://192.168.1.100",
             retry_503_attempts=3,
             retry_503_delay=0.01,
             client=http_client,
@@ -111,8 +111,8 @@ async def test_scan_pages_success_with_503_retry():
 
     assert pages == [b"JPEG_PAGE_1", b"JPEG_PAGE_2"]
     assert progress == [1, 2]
-    assert calls[0] == ("POST", "https://192.168.40.142/eSCL/ScanJobs")
-    assert all(url == "https://192.168.40.142/eSCL/ScanJobs/job-1/NextDocument" for _, url in calls[1:])
+    assert calls[0] == ("POST", "https://192.168.1.100/eSCL/ScanJobs")
+    assert all(url == "https://192.168.1.100/eSCL/ScanJobs/job-1/NextDocument" for _, url in calls[1:])
 
 
 @pytest.mark.asyncio
@@ -131,11 +131,11 @@ async def test_scan_pages_deletes_job_on_error():
 
     transport = httpx.MockTransport(handler)
     async with httpx.AsyncClient(transport=transport) as http_client:
-        escl = EsclClient("https://192.168.40.142", client=http_client)
+        escl = EsclClient("https://192.168.1.100", client=http_client)
         with pytest.raises(EsclJobError):
             await escl.scan_pages(input_source="Feeder", dpi=200, color_mode="Grayscale8")
 
-    assert deleted == ["https://192.168.40.142/eSCL/ScanJobs/job-err"]
+    assert deleted == ["https://192.168.1.100/eSCL/ScanJobs/job-err"]
 
 
 @pytest.mark.asyncio
@@ -157,7 +157,7 @@ async def test_scan_pages_deletes_job_on_cancellation():
 
     transport = httpx.MockTransport(handler)
     async with httpx.AsyncClient(transport=transport) as http_client:
-        escl = EsclClient("https://192.168.40.142", client=http_client)
+        escl = EsclClient("https://192.168.1.100", client=http_client)
         task = asyncio.create_task(
             escl.scan_pages(input_source="Feeder", dpi=150, color_mode="BlackAndWhite1")
         )
@@ -166,4 +166,4 @@ async def test_scan_pages_deletes_job_on_cancellation():
         with pytest.raises(asyncio.CancelledError):
             await task
 
-    assert deleted == ["https://192.168.40.142/eSCL/ScanJobs/job-cancel"]
+    assert deleted == ["https://192.168.1.100/eSCL/ScanJobs/job-cancel"]
