@@ -16,6 +16,7 @@ from pydantic import BaseModel
 from app.config import VALID_COLOR_MODES, VALID_DPI, Settings
 from app.escl import EsclError
 from app.manager import ScanBusyError, ScanManager, WorkflowError
+from app.paperless import PaperlessError
 
 load_dotenv()
 
@@ -76,7 +77,7 @@ def create_app(
             return HTTPException(status_code=409, detail=str(exc))
         if isinstance(exc, WorkflowError):
             return HTTPException(status_code=400, detail=str(exc))
-        if isinstance(exc, EsclError):
+        if isinstance(exc, (EsclError, PaperlessError)):
             return HTTPException(status_code=502, detail=str(exc))
         return HTTPException(status_code=500, detail=str(exc))
 

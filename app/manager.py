@@ -20,7 +20,8 @@ from app.config import (
     validate_hhmm,
 )
 from app.escl import EsclClient, EsclError, ScannerStatus
-from app.pdf_builder import interleave_duplex_pages, save_pdf_atomic
+from app.paperless import PaperlessClient, PaperlessError
+from app.pdf_builder import interleave_duplex_pages, prepare_pdf, write_pdf_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -61,11 +62,27 @@ class ScanManager:
         self,
         settings: Settings,
         escl_client: EsclClient | None = None,
+        paperless_client: PaperlessClient | None = None,
         *,
         now_provider: Callable[[], datetime] | None = None,
     ) -> None:
         self.settings = settings
         self.escl = escl_client or EsclClient(settings.printer_url)
+        if paperless_client is not None:
+            self.paperless: PaperlessClient | None = paperless_client
+        elif settings.paperless_api_enabled:
+            self.paperless = PaperlessClient(
+                settings.paperless_url,
+                settings.paperless_api_token,
+                verify_ssl=settings.paperless_verify_ssl,
+            )
+        else:
+            if bool(settings.paperless_url) ^ bool(settings.paperless_api_token):
+                logger.warning(
+                    "Unvollständige Paperless-API-Konfiguration (PAPERLESS_URL und "
+                    "PAPERLESS_API_TOKEN müssen beide gesetzt sein) – nutze CONSUME_DIR."
+                )
+            self.paperless = None
         self._now_provider = now_provider or datetime.now
 
         # Runtime configurable scan settings
@@ -237,11 +254,16 @@ class ScanManager:
             self._next_poll_delay = delay
 
         self._poll_task = asyncio.create_task(self._poll_loop(), name="escl-poller")
+        delivery_desc = (
+            f"Paperless-API ({self.settings.paperless_url})"
+            if self.paperless is not None
+            else f"Consume={self.settings.consume_dir}"
+        )
         logger.info(
-            "ScanManager gestartet (Drucker=%s, Consume=%s, Poll=%.1fs, OfflineBackoff=%.1fs, "
+            "ScanManager gestartet (Drucker=%s, Ausgabe=%s, Poll=%.1fs, OfflineBackoff=%.1fs, "
             "Debounce=%.1fs, QuietHours=%s %s-%s)",
             self.settings.printer_url,
-            self.settings.consume_dir,
+            delivery_desc,
             self.settings.poll_interval,
             self.settings.offline_poll_interval,
             self.settings.debounce_seconds,
@@ -270,6 +292,8 @@ class ScanManager:
                 pass
 
         await self.escl.aclose()
+        if self.paperless is not None:
+            await self.paperless.aclose()
         shutil.rmtree(self._temp_root, ignore_errors=True)
         logger.info("ScanManager gestoppt und temporäre Dateien bereinigt.")
 
@@ -374,6 +398,12 @@ class ScanManager:
                 "quiet_hours_start": self.quiet_hours_start,
                 "quiet_hours_end": self.quiet_hours_end,
                 "consume_dir": str(self.settings.consume_dir),
+                "delivery_mode": "paperless_api" if self.paperless is not None else "consume_dir",
+                "delivery_target": (
+                    self.settings.paperless_url
+                    if self.paperless is not None
+                    else str(self.settings.consume_dir)
+                ),
             },
             "activity": {
                 "is_scanning": self.is_scanning,
@@ -563,6 +593,50 @@ class ScanManager:
         )
         return True
 
+    async def _deliver_pdf(self, jpeg_pages: list[bytes], *, prefix: str) -> tuple[str, str]:
+        """
+        Assemble JPEG pages into a PDF and deliver via Paperless-ngx API (if configured)
+        or atomically into CONSUME_DIR.
+        Returns (filename, human_readable_delivery_note).
+        """
+        filename, pdf_bytes = await asyncio.to_thread(
+            prepare_pdf,
+            jpeg_pages,
+            prefix=prefix,
+            auto_deskew=self.auto_deskew,
+        )
+
+        if self.paperless is not None:
+            try:
+                await self.paperless.upload_pdf(pdf_bytes, filename)
+                return filename, f"per Paperless-API gesendet ({filename})"
+            except PaperlessError as exc:
+                if self.settings.paperless_fallback_to_consume:
+                    saved_path = await asyncio.to_thread(
+                        write_pdf_atomic,
+                        pdf_bytes,
+                        self.settings.consume_dir,
+                        filename,
+                    )
+                    logger.warning(
+                        "Paperless-API fehlgeschlagen (%s) – Fallback nach %s gespeichert.",
+                        exc,
+                        saved_path,
+                    )
+                    return saved_path.name, (
+                        f"API-Fehler – lokal als {saved_path.name} gesichert ({exc})"
+                    )
+                raise
+
+        saved_path = await asyncio.to_thread(
+            write_pdf_atomic,
+            pdf_bytes,
+            self.settings.consume_dir,
+            filename,
+        )
+        logger.info("PDF gespeichert: %s (%d Seiten)", saved_path, len(jpeg_pages))
+        return saved_path.name, f"als {saved_path.name} gespeichert"
+
     async def _run_adf_to_pdf(self, *, source_label: str, prefix: str) -> LastScanInfo:
         self._adf_wait_for_empty = True
         try:
@@ -573,23 +647,16 @@ class ScanManager:
             if not pages:
                 raise WorkflowError("Keine Seiten im Dokumenteneinzug erkannt.")
 
-            saved_path = await asyncio.to_thread(
-                save_pdf_atomic,
-                pages,
-                self.settings.consume_dir,
-                prefix=prefix,
-                auto_deskew=self.auto_deskew,
-            )
+            filename, delivery_note = await self._deliver_pdf(pages, prefix=prefix)
             info = LastScanInfo(
                 timestamp=self._now_iso(),
                 source=source_label,
                 pages=len(pages),
-                filename=saved_path.name,
+                filename=filename,
                 status="ok",
-                message=f"{len(pages)} Seite(n) als {saved_path.name} gespeichert.",
+                message=f"{len(pages)} Seite(n) {delivery_note}.",
             )
             self.last_scan = info
-            logger.info("PDF gespeichert: %s (%d Seiten)", saved_path, len(pages))
             return info
         except Exception as exc:
             self.last_scan = LastScanInfo(
@@ -665,13 +732,7 @@ class ScanManager:
         fronts = [await asyncio.to_thread(path.read_bytes) for path in self._duplex_front_files]
         merged = interleave_duplex_pages(fronts, backs)
 
-        saved_path = await asyncio.to_thread(
-            save_pdf_atomic,
-            merged,
-            self.settings.consume_dir,
-            prefix="duplex",
-            auto_deskew=self.auto_deskew,
-        )
+        filename, delivery_note = await self._deliver_pdf(merged, prefix="duplex")
         self._clear_duplex_files()
 
         warning = ""
@@ -684,12 +745,11 @@ class ScanManager:
             timestamp=self._now_iso(),
             source="Duplex (ADF)",
             pages=len(merged),
-            filename=saved_path.name,
+            filename=filename,
             status="ok",
-            message=f"{len(merged)} Duplex-Seiten als {saved_path.name} gespeichert.{warning}",
+            message=f"{len(merged)} Duplex-Seiten {delivery_note}.{warning}",
         )
         self.last_scan = info
-        logger.info("Duplex-PDF gespeichert: %s (%d Seiten)", saved_path, len(merged))
         return info
 
     def cancel_duplex(self) -> dict[str, Any]:
@@ -744,25 +804,18 @@ class ScanManager:
             raise ScanBusyError("Bitte warten, bis der aktuelle Scan abgeschlossen ist.")
 
         pages = [await asyncio.to_thread(path.read_bytes) for path in self._platen_files]
-        saved_path = await asyncio.to_thread(
-            save_pdf_atomic,
-            pages,
-            self.settings.consume_dir,
-            prefix="platen",
-            auto_deskew=self.auto_deskew,
-        )
+        filename, delivery_note = await self._deliver_pdf(pages, prefix="platen")
         self._clear_platen_files()
 
         info = LastScanInfo(
             timestamp=self._now_iso(),
             source="Flachbett",
             pages=len(pages),
-            filename=saved_path.name,
+            filename=filename,
             status="ok",
-            message=f"{len(pages)} Flachbett-Seite(n) als {saved_path.name} an Paperless gesendet.",
+            message=f"{len(pages)} Flachbett-Seite(n) {delivery_note}.",
         )
         self.last_scan = info
-        logger.info("Flachbett-PDF gespeichert: %s (%d Seiten)", saved_path, len(pages))
         return info
 
     def cancel_platen(self) -> dict[str, Any]:

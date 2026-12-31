@@ -243,7 +243,10 @@
     </section>
 
     <footer class="footer">
-      <span>Ausgabe: <code id="consume-dir">{{ state.settings.consume_dir }}</code></span>
+      <span id="delivery-label">
+        {% if state.settings.delivery_mode == 'paperless_api' %}Ausgabe (Paperless-API):{% else %}Ausgabe (Ordner):{% endif %}
+      </span>
+      <code id="delivery-target">{{ state.settings.delivery_target }}</code>
     </footer>
   </div>
 
