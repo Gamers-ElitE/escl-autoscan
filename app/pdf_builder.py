@@ -36,26 +36,29 @@ def build_pdf_bytes(jpeg_pages: Sequence[bytes]) -> bytes:
     return img2pdf.convert(list(jpeg_pages), rotation=img2pdf.Rotation.ifvalid)
 
 
-def save_pdf_atomic(
+def generate_scan_filename(prefix: str = "scan") -> str:
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    token = secrets.token_hex(3)
+    return f"{prefix}_{timestamp}_{token}.pdf"
+
+
+def prepare_pdf(
     jpeg_pages: Sequence[bytes],
-    consume_dir: Path,
     *,
     prefix: str = "scan",
     auto_deskew: bool = False,
-) -> Path:
-    """
-    Optionally deskew JPEG pages, build a PDF, and atomically write it into consume_dir
-    via a hidden .tmp file followed by os.replace().
-    """
+) -> tuple[str, bytes]:
+    """Optionally deskew JPEG pages and return (filename, pdf_bytes)."""
     final_pages = deskew_pages(jpeg_pages) if auto_deskew else jpeg_pages
     pdf_bytes = build_pdf_bytes(final_pages)
-    consume_dir.mkdir(parents=True, exist_ok=True)
+    return generate_scan_filename(prefix), pdf_bytes
 
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    token = secrets.token_hex(3)
-    final_name = f"{prefix}_{timestamp}_{token}.pdf"
-    tmp_path = consume_dir / f".{final_name}.tmp"
-    final_path = consume_dir / final_name
+
+def write_pdf_atomic(pdf_bytes: bytes, consume_dir: Path, filename: str) -> Path:
+    """Atomically write PDF bytes into consume_dir via a hidden .tmp file + os.replace()."""
+    consume_dir.mkdir(parents=True, exist_ok=True)
+    tmp_path = consume_dir / f".{filename}.tmp"
+    final_path = consume_dir / filename
 
     try:
         with open(tmp_path, "wb") as handle:
@@ -76,3 +79,18 @@ def save_pdf_atomic(
         raise
 
     return final_path
+
+
+def save_pdf_atomic(
+    jpeg_pages: Sequence[bytes],
+    consume_dir: Path,
+    *,
+    prefix: str = "scan",
+    auto_deskew: bool = False,
+) -> Path:
+    """
+    Optionally deskew JPEG pages, build a PDF, and atomically write it into consume_dir
+    via a hidden .tmp file followed by os.replace().
+    """
+    filename, pdf_bytes = prepare_pdf(jpeg_pages, prefix=prefix, auto_deskew=auto_deskew)
+    return write_pdf_atomic(pdf_bytes, consume_dir, filename)

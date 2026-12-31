@@ -12,7 +12,9 @@ Schlankes, Docker-fähiges Python-Projekt (`FastAPI` + `uvicorn` + `httpx` + `im
   - **Smart-UI-Polling:** Pausiert im Hintergrund-Tab (`Page Visibility API`) und passt den Takt dynamisch an (`1s` beim Scannen, `4s` im Leerlauf, `10s` bei Offline-Drucker).
 - **Robuste eSCL-Steuerung:** Deaktivierte SSL-Prüfung (`verify=False`), Normalisierung des `Location`-Headers auf `PRINTER_URL`, `NextDocument`-Abruf inkl. 503-Retry bis `404` sowie saubere Job-Bereinigung via `DELETE <Location>` bei Fehlern oder Abbruch.
 - **Automatisches Geraderücken (`AUTO_DESKEW`):** Korrigiert leicht schief eingezogene Seiten (±7°) automatisch vor dem PDF-Export (per `.env` oder live in der Web-UI umschaltbar).
-- **Atomare PDF-Ausgabe & saubere Rechte:** Verlustfreies Zusammenfügen mit `img2pdf`, atomares Schreiben (`.<datei>.pdf.tmp` → `.pdf`, Modus `0664`) und Ausführung mit `PUID`/`PGID` (Default `1000:1000`), damit Host-Benutzer und Paperless-ngx Dateien direkt verwalten und löschen können.
+- **Flexible Übergabe an Paperless-ngx (API oder `consume`-Ordner):**
+  - **Paperless-API (empfohlen für getrennte LXCs/Server):** Sobald `PAPERLESS_URL` + `PAPERLESS_API_TOKEN` gesetzt sind, werden fertige PDFs direkt an `POST /api/documents/post_document/` hochgeladen – ganz ohne Volume-Mount oder Rechte-Probleme (optional mit lokalem Backup-Fallback über `PAPERLESS_FALLBACK_TO_CONSUME=true`).
+  - **Lokaler `consume`-Ordner:** Ohne API-Konfiguration erfolgt atomares Schreiben (`.<datei>.pdf.tmp` → `.pdf`, Modus `0664`) mit `PUID`/`PGID` (Default `1000:1000`).
 - **Mobilfreundliche Dark-Mode Web-UI:** Drucker-/ADF-Status mit „Aktualisieren“-Button, Auto-Scan- & Nachtruhe-Steuerung, DPI (`150`/`200`/`300`), Farbmodus (`RGB24`/`Grayscale8`/`BlackAndWhite1`), Duplex- und Flachbett-Workflow.
 
 ## Konfiguration
@@ -22,7 +24,11 @@ Schlankes, Docker-fähiges Python-Projekt (`FastAPI` + `uvicorn` + `httpx` + `im
 | Variable | Default | Beschreibung |
 | --- | --- | --- |
 | `PRINTER_URL` | `https://192.168.1.100` | Basis-URL des eSCL-Druckers (z. B. HP OfficeJet 8010) |
-| `CONSUME_DIR` | `/consume` | Ausgabeordner im Container |
+| `PAPERLESS_URL` | *(leer)* | Optional: Paperless-ngx Basis-URL (z. B. `http://192.168.1.50:8000`) für API-Upload |
+| `PAPERLESS_API_TOKEN` | *(leer)* | Optional: Paperless-ngx API-Token (*Mein Profil → API-Auth-Token*) |
+| `PAPERLESS_VERIFY_SSL` | `true` | SSL-Zertifikat für `PAPERLESS_URL` prüfen (`false` bei selbstsigniertem Zertifikat) |
+| `PAPERLESS_FALLBACK_TO_CONSUME` | `false` | Bei Paperless-API-Fehler PDF als Backup in `CONSUME_DIR` sichern |
+| `CONSUME_DIR` | `/consume` | Ausgabeordner im Container (bei Ordner-Modus oder Fallback) |
 | `HOST_CONSUME_DIR` | `./consume` | Pfad zum Paperless-ngx `consume`-Ordner auf dem Host |
 | `PUID` / `PGID` | `1000` / `1000` | Benutzer-/Gruppen-ID im Container für Dateirechte im `consume`-Ordner |
 | `PORT` | `8080` | Host-Port für die Web-UI |

@@ -134,7 +134,15 @@ class Settings:
     quiet_hours_enabled: bool = False
     quiet_hours_start: str = DEFAULT_QUIET_START
     quiet_hours_end: str = DEFAULT_QUIET_END
+    paperless_url: str = ""
+    paperless_api_token: str = ""
+    paperless_verify_ssl: bool = True
+    paperless_fallback_to_consume: bool = False
     log_level: str = "INFO"
+
+    @property
+    def paperless_api_enabled(self) -> bool:
+        return bool(self.paperless_url and self.paperless_api_token)
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -152,6 +160,13 @@ class Settings:
         auto_scan_enabled = _parse_bool(os.getenv("AUTO_SCAN_ENABLED"), default=True)
         auto_deskew = _parse_bool(os.getenv("AUTO_DESKEW"), default=True)
         quiet_enabled, quiet_start, quiet_end = parse_quiet_hours_env(os.getenv("QUIET_HOURS"))
+        paperless_url = os.getenv("PAPERLESS_URL", "").strip().rstrip("/")
+        paperless_api_token = os.getenv("PAPERLESS_API_TOKEN", "").strip()
+        paperless_verify_ssl = _parse_bool(os.getenv("PAPERLESS_VERIFY_SSL"), default=True)
+        paperless_fallback_to_consume = _parse_bool(
+            os.getenv("PAPERLESS_FALLBACK_TO_CONSUME"),
+            default=False,
+        )
         log_level = os.getenv("LOG_LEVEL", "INFO").strip().upper()
 
         return cls(
@@ -167,5 +182,9 @@ class Settings:
             quiet_hours_enabled=quiet_enabled,
             quiet_hours_start=quiet_start,
             quiet_hours_end=quiet_end,
+            paperless_url=paperless_url,
+            paperless_api_token=paperless_api_token,
+            paperless_verify_ssl=paperless_verify_ssl,
+            paperless_fallback_to_consume=paperless_fallback_to_consume,
             log_level=log_level,
         )

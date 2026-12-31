@@ -1,13 +1,14 @@
 # Produktions-Compose für den Proxmox Docker-LXC (nutzt das fertige GHCR-Image, kein Build nötig)
-# Nutzung:
-#   1. IMAGE_NAME auf dein GitHub-Repo anpassen (alles klein geschrieben), z. B.:
-#      ghcr.io/dein-github-user/escl-autoscan:latest
-#   2. HOST_CONSUME_DIR auf den gemeinsamen Paperless-ngx consume-Ordner setzen
-#   3. docker compose -f docker-compose.prod.yml up -d
+#
+# Empfohlen bei separatem Paperless-LXC (kein Bind-Mount/NFS nötig):
+#   PAPERLESS_URL und PAPERLESS_API_TOKEN in .env setzen -> Upload direkt per Paperless-API.
+#
+# Alternativ (ohne Paperless-API, über gemeinsamen consume-Ordner):
+#   PAPERLESS_URL leer lassen und das volumes-Mapping unten einkommentieren.
 
 services:
   escl-autoscan:
-    image: "${IMAGE_NAME:-ghcr.io/DEIN_GITHUB_USER/escl-autoscan:latest}"
+    image: "${IMAGE_NAME:-ghcr.io/gamers-elite/escl-autoscan:latest}"
     container_name: escl-autoscan
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
@@ -15,6 +16,10 @@ services:
       - "${PORT:-8080}:8000"
     environment:
       PRINTER_URL: "${PRINTER_URL:-https://192.168.1.100}"
+      PAPERLESS_URL: "${PAPERLESS_URL:-}"
+      PAPERLESS_API_TOKEN: "${PAPERLESS_API_TOKEN:-}"
+      PAPERLESS_VERIFY_SSL: "${PAPERLESS_VERIFY_SSL:-true}"
+      PAPERLESS_FALLBACK_TO_CONSUME: "${PAPERLESS_FALLBACK_TO_CONSUME:-false}"
       CONSUME_DIR: "${CONSUME_DIR:-/consume}"
       POLL_INTERVAL: "${POLL_INTERVAL:-4.0}"
       OFFLINE_POLL_INTERVAL: "${OFFLINE_POLL_INTERVAL:-30.0}"
@@ -26,5 +31,6 @@ services:
       AUTO_DESKEW: "${AUTO_DESKEW:-true}"
       LOG_LEVEL: "${LOG_LEVEL:-INFO}"
       TZ: "${TZ:-Europe/Berlin}"
-    volumes:
-      - "${HOST_CONSUME_DIR:-/mnt/paperless-consume}:${CONSUME_DIR:-/consume}"
+    # Optional nur nötig, wenn ohne PAPERLESS_URL (consume-Ordner) oder mit Fallback gearbeitet wird:
+    # volumes:
+    #   - "${HOST_CONSUME_DIR:-./consume}:${CONSUME_DIR:-/consume}"

@@ -53,7 +53,8 @@
     btnPlatenSend: $("btn-platen-send"),
     btnPlatenRemove: $("btn-platen-remove"),
     btnPlatenCancel: $("btn-platen-cancel"),
-    consumeDir: $("consume-dir"),
+    deliveryLabel: $("delivery-label"),
+    deliveryTarget: $("delivery-target"),
     toast: $("toast"),
   };
 
@@ -201,7 +202,9 @@
       els.quietActiveNote.textContent =
         `Nachtruhe aktiv (${settings.quiet_hours_start}–${settings.quiet_hours_end} Uhr) – Auto-Scan pausiert.`;
     }
-    els.consumeDir.textContent = settings.consume_dir;
+    els.deliveryLabel.textContent =
+      settings.delivery_mode === "paperless_api" ? "Ausgabe (Paperless-API):" : "Ausgabe (Ordner):";
+    els.deliveryTarget.textContent = settings.delivery_target || settings.consume_dir;
 
     // Quiet Hours controls (avoid overwriting time inputs while user is editing them)
     els.toggleQuiet.checked = Boolean(settings.quiet_hours_enabled);
