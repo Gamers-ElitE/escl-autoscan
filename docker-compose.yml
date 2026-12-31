@@ -1,0 +1,23 @@
+services:
+  escl-autoscan:
+    build: .
+    container_name: escl-autoscan
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "${PORT:-8080}:8000"
+    environment:
+      PRINTER_URL: "${PRINTER_URL:-https://192.168.40.142}"
+      CONSUME_DIR: "${CONSUME_DIR:-/consume}"
+      POLL_INTERVAL: "${POLL_INTERVAL:-4.0}"
+      OFFLINE_POLL_INTERVAL: "${OFFLINE_POLL_INTERVAL:-30.0}"
+      DEBOUNCE_SECONDS: "${DEBOUNCE_SECONDS:-3.5}"
+      QUIET_HOURS: "${QUIET_HOURS:-}"
+      DEFAULT_DPI: "${DEFAULT_DPI:-300}"
+      DEFAULT_COLOR_MODE: "${DEFAULT_COLOR_MODE:-RGB24}"
+      AUTO_SCAN_ENABLED: "${AUTO_SCAN_ENABLED:-true}"
+      AUTO_DESKEW: "${AUTO_DESKEW:-true}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+      TZ: "${TZ:-Europe/Berlin}"
+    volumes:
+      - "${HOST_CONSUME_DIR:-./consume}:${CONSUME_DIR:-/consume}"

@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>eSCL Auto-Scanner · Paperless-ngx</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <div class="header-title">
+        <h1 id="printer-model">{{ state.printer.model }}</h1>
+        <span class="subtitle" id="printer-url">{{ state.printer.url }}</span>
+      </div>
+      <span id="online-badge" class="badge {% if state.printer.online %}badge-ok{% else %}badge-error{% endif %}">
+        {% if state.printer.online %}Online{% else %}Offline{% endif %}
+      </span>
+    </header>
+
+    <!-- Active scan / debounce banner -->
+    <section id="activity-banner" class="banner hidden" aria-live="polite">
+      <div class="banner-content">
+        <span class="spinner" id="activity-spinner"></span>
+        <span id="activity-text">Scannt…</span>
+      </div>
+      <button type="button" id="btn-cancel-scan" class="btn btn-danger btn-sm hidden">
+        Abbrechen
+      </button>
+    </section>
+
+    <!-- Printer & ADF status -->
+    <section class="card">
+      <div class="row-between card-header-row">
+        <h2 class="card-title no-margin">Status</h2>
+        <button type="button" id="btn-refresh" class="btn btn-secondary btn-xs">
+          Aktualisieren
+        </button>
+      </div>
+      <div class="status-grid">
+        <div class="status-item">
+          <span class="label">Druckerstatus</span>
+          <span class="value" id="printer-state">{{ state.printer.state }}</span>
+        </div>
+        <div class="status-item">
+          <span class="label">Einzug (ADF)</span>
+          <span class="value" id="adf-state">{{ state.printer.adf_state }}</span>
+        </div>
+      </div>
+      <p id="polling-info" class="meta-line">Polling: –</p>
+      <p id="printer-error" class="error-text {% if not state.printer.error %}hidden{% endif %}">
+        {{ state.printer.error or "" }}
+      </p>
+
+      <div class="divider"></div>
+
+      <div class="last-scan">
+        <div class="last-scan-header">
+          <span class="label">Letzter Scan</span>
+          <span class="muted" id="last-scan-time">
+            {% if state.last_scan %}{{ state.last_scan.timestamp }}{% else %}–{% endif %}
+          </span>
+        </div>
+        <div id="last-scan-body" class="last-scan-body">
+          {% if state.last_scan %}
+            <span class="badge {% if state.last_scan.status == 'ok' %}badge-ok{% else %}badge-error{% endif %}">
+              {{ state.last_scan.source }}
+            </span>
+            <span>{{ state.last_scan.message }}</span>
+          {% else %}
+            <span class="muted">Noch kein Scan in dieser Sitzung.</span>
+          {% endif %}
+        </div>
+      </div>
+    </section>
+
+    <!-- Settings & Auto-Scan -->
+    <section class="card">
+      <div class="row-between">
+        <div>
+          <h2 class="card-title no-margin">Auto-Scan (ADF)</h2>
+          <p class="hint" id="autoscan-hint">
+            Startet nach {{ state.settings.debounce_seconds }}s automatisch, sobald Papier im Einzug liegt. Bei „Aus“ erfolgt kein Hintergrund-Polling.
+          </p>
+        </div>
+        <label class="switch" aria-label="Auto-Scan umschalten">
+          <input type="checkbox" id="toggle-autoscan" {% if state.settings.auto_scan_enabled %}checked{% endif %}>
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <p id="duplex-pause-note" class="notice hidden">
+        Auto-Scan pausiert, solange eine Duplex-Sitzung auf Rückseiten wartet.
+      </p>
+      <p id="quiet-active-note" class="notice hidden">
+        Nachtruhe aktiv – Auto-Scan und Hintergrund-Polling pausieren.
+      </p>
+
+      <div class="divider"></div>
+
+      <!-- Quiet Hours -->
+      <div class="row-between">
+        <div>
+          <span class="setting-title">Nachtruhe (Quiet Hours)</span>
+          <p class="hint">Pausiert Hintergrund-Polling &amp; Auto-Scan im gewählten Zeitraum.</p>
+        </div>
+        <label class="switch" aria-label="Nachtruhe umschalten">
+          <input type="checkbox" id="toggle-quiet" {% if state.settings.quiet_hours_enabled %}checked{% endif %}>
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div id="quiet-time-row" class="time-range {% if not state.settings.quiet_hours_enabled %}disabled-row{% endif %}">
+        <label class="time-field">
+          <span class="label">Von</span>
+          <input type="time" id="quiet-start" value="{{ state.settings.quiet_hours_start }}">
+        </label>
+        <label class="time-field">
+          <span class="label">Bis</span>
+          <input type="time" id="quiet-end" value="{{ state.settings.quiet_hours_end }}">
+        </label>
+      </div>
+
+      <div class="divider"></div>
+
+      <!-- Auto-Deskew -->
+      <div class="row-between">
+        <div>
+          <span class="setting-title">Autom. Geraderücken (Deskew)</span>
+          <p class="hint">Korrigiert leicht schief eingezogene Seiten (±7°) automatisch vor dem PDF-Export.</p>
+        </div>
+        <label class="switch" aria-label="Automatisches Geraderücken umschalten">
+          <input type="checkbox" id="toggle-deskew" {% if state.settings.auto_deskew %}checked{% endif %}>
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="setting-group">
+        <span class="label">Auflösung (DPI)</span>
+        <div class="segmented" role="group" aria-label="DPI Auswahl" id="dpi-group">
+          {% for dpi in valid_dpi %}
+          <button
+            type="button"
+            class="seg-btn {% if state.settings.dpi == dpi %}active{% endif %}"
+            data-dpi="{{ dpi }}"
+          >{{ dpi }} DPI</button>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <span class="label">Farbmodus</span>
+        <div class="segmented" role="group" aria-label="Farbmodus Auswahl" id="color-group">
+          <button
+            type="button"
+            class="seg-btn {% if state.settings.color_mode == 'RGB24' %}active{% endif %}"
+            data-color="RGB24"
+          >Farbe</button>
+          <button
+            type="button"
+            class="seg-btn {% if state.settings.color_mode == 'Grayscale8' %}active{% endif %}"
+            data-color="Grayscale8"
+          >Graustufen</button>
+          <button
+            type="button"
+            class="seg-btn {% if state.settings.color_mode == 'BlackAndWhite1' %}active{% endif %}"
+            data-color="BlackAndWhite1"
+          >S/W</button>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button type="button" id="btn-adf-manual" class="btn btn-secondary btn-full">
+          Einzug jetzt manuell scannen
+        </button>
+      </div>
+    </section>
+
+    <!-- Duplex Workflow -->
+    <section class="card">
+      <div class="row-between">
+        <h2 class="card-title no-margin">Duplex-Workflow (Einzug)</h2>
+        <span id="duplex-badge" class="badge badge-info hidden">0 Vorderseiten</span>
+      </div>
+      <p class="hint" id="duplex-hint">
+        Vorderseiten über den Einzug scannen, Stapel umdrehen und Rückseiten automatisch in umgekehrter Reihenfolge einmischen.
+      </p>
+
+      <div id="duplex-idle-actions" class="actions">
+        <button type="button" id="btn-duplex-start" class="btn btn-primary btn-full">
+          Duplex starten (Vorderseiten)
+        </button>
+      </div>
+
+      <div id="duplex-active-actions" class="actions hidden">
+        <p class="step-box" id="duplex-step-text">
+          Stapel umdrehen, wieder in den Einzug legen und Rückseiten scannen.
+        </p>
+        <button type="button" id="btn-duplex-finish" class="btn btn-success btn-full">
+          Rückseiten scannen &amp; zusammenfügen
+        </button>
+        <button type="button" id="btn-duplex-cancel" class="btn btn-ghost btn-full">
+          Duplex abbrechen
+        </button>
+      </div>
+    </section>
+
+    <!-- Platen (Flachbett) Workflow -->
+    <section class="card">
+      <div class="row-between">
+        <h2 class="card-title no-margin">Flachbett-Workflow</h2>
+        <span id="platen-badge" class="badge badge-info hidden">0 Seiten</span>
+      </div>
+      <p class="hint">
+        Einzelseiten über das Vorlagenglas (Platen) scannen und als gemeinsame PDF an Paperless-ngx senden.
+      </p>
+
+      <div id="platen-idle-actions" class="actions">
+        <button type="button" id="btn-platen-scan" class="btn btn-primary btn-full">
+          Flachbett scannen
+        </button>
+      </div>
+
+      <div id="platen-active-actions" class="actions hidden">
+        <button type="button" id="btn-platen-more" class="btn btn-primary btn-full">
+          Weitere Seite scannen
+        </button>
+        <button type="button" id="btn-platen-send" class="btn btn-success btn-full">
+          Als PDF an Paperless senden
+        </button>
+        <div class="actions-row">
+          <button type="button" id="btn-platen-remove" class="btn btn-secondary">
+            Letzte entfernen
+          </button>
+          <button type="button" id="btn-platen-cancel" class="btn btn-ghost">
+            Verwerfen
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span>Ausgabe: <code id="consume-dir">{{ state.settings.consume_dir }}</code></span>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

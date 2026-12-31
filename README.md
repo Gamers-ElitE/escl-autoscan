@@ -1,0 +1,71 @@
+# eSCL Auto-Scanner für HP OfficeJet 8010 → Paperless-ngx
+
+Schlankes, Docker-fähiges Python-Projekt (`FastAPI` + `uvicorn` + `httpx` + `img2pdf` + `Jinja2`), das per eSCL-Protokoll den Dokumenteneinzug (ADF) eines HP OfficeJet 8010 überwacht und gescannte Dokumente direkt als PDF atomar in den `consume`-Ordner von Paperless-ngx ablegt.
+
+## Funktionen
+
+- **Stromsparendes, adaptives Polling:**
+  - **Offline-Backoff:** Ist der Drucker ausgeschaltet, drosselt der Poller automatisch bis auf `OFFLINE_POLL_INTERVAL` (Default `30s`) bei kurzem 2s-Connect-Timeout.
+  - **Funkstille bei `Auto-Scan = Aus`:** Kein Hintergrund-Polling – der Drucker wird nur abgefragt, solange die Web-UI aktiv geöffnet ist.
+  - **Zweistufiger Takt:** Entspanntes Leerlauf-Intervall (`POLL_INTERVAL`, Default `4.0s`), schneller 1s-Takt während eines aktiven Debounce-Countdowns.
+  - **Nachtruhe (`QUIET_HOURS`):** Pausiert Hintergrund-Polling und Auto-Scan im gewünschten Zeitraum (z. B. `22:00-07:00`) – per `.env` und live in der Web-UI änderbar.
+  - **Smart-UI-Polling:** Pausiert im Hintergrund-Tab (`Page Visibility API`) und passt den Takt dynamisch an (`1s` beim Scannen, `4s` im Leerlauf, `10s` bei Offline-Drucker).
+- **Robuste eSCL-Steuerung:** Deaktivierte SSL-Prüfung (`verify=False`), Normalisierung des `Location`-Headers auf `PRINTER_URL`, `NextDocument`-Abruf inkl. 503-Retry bis `404` sowie saubere Job-Bereinigung via `DELETE <Location>` bei Fehlern oder Abbruch.
+- **Automatisches Geraderücken (`AUTO_DESKEW`):** Korrigiert leicht schief eingezogene Seiten (±7°) automatisch vor dem PDF-Export (per `.env` oder live in der Web-UI umschaltbar).
+- **Atomare PDF-Ausgabe & saubere Rechte:** Verlustfreies Zusammenfügen mit `img2pdf`, atomares Schreiben (`.<datei>.pdf.tmp` → `.pdf`, Modus `0664`) und Ausführung mit `PUID`/`PGID` (Default `1000:1000`), damit Host-Benutzer und Paperless-ngx Dateien direkt verwalten und löschen können.
+- **Mobilfreundliche Dark-Mode Web-UI:** Drucker-/ADF-Status mit „Aktualisieren“-Button, Auto-Scan- & Nachtruhe-Steuerung, DPI (`150`/`200`/`300`), Farbmodus (`RGB24`/`Grayscale8`/`BlackAndWhite1`), Duplex- und Flachbett-Workflow.
+
+## Konfiguration
+
+`.env.example` nach `.env` kopieren und bei Bedarf anpassen:
+
+| Variable | Default | Beschreibung |
+| --- | --- | --- |
+| `PRINTER_URL` | `https://192.168.40.142` | Basis-URL des HP OfficeJet 8010 |
+| `CONSUME_DIR` | `/consume` | Ausgabeordner im Container |
+| `HOST_CONSUME_DIR` | `./consume` | Pfad zum Paperless-ngx `consume`-Ordner auf dem Host |
+| `PUID` / `PGID` | `1000` / `1000` | Benutzer-/Gruppen-ID im Container für Dateirechte im `consume`-Ordner |
+| `PORT` | `8080` | Host-Port für die Web-UI |
+| `TZ` | `Europe/Berlin` | Zeitzone für Dateinamen und `QUIET_HOURS` |
+| `POLL_INTERVAL` | `4.0` | Leerlauf-Abfrageintervall (Sekunden) |
+| `OFFLINE_POLL_INTERVAL` | `30.0` | Maximales Backoff-Intervall bei Offline-Drucker (Sekunden) |
+| `DEBOUNCE_SECONDS` | `3.5` | Wartezeit nach Papiererkennung im ADF |
+| `QUIET_HOURS` | *(leer)* | Optionale Nachtruhe im Format `HH:MM-HH:MM` (z. B. `22:00-07:00`) |
+| `DEFAULT_DPI` | `300` | Standard-Auflösung (`150`, `200`, `300`) |
+| `DEFAULT_COLOR_MODE` | `RGB24` | `RGB24`, `Grayscale8` oder `BlackAndWhite1` |
+| `AUTO_SCAN_ENABLED` | `true` | Auto-Scan beim Start aktivieren |
+| `AUTO_DESKEW` | `true` | Leicht schiefe Seiten (±7°) automatisch geraderücken |
+
+## Start mit Docker Compose (lokal mit Build)
+
+```bash
+cp .env.example .env
+# HOST_CONSUME_DIR in .env auf den Paperless-ngx consume-Ordner setzen
+docker compose up -d --build
+```
+
+Danach ist die Web-UI unter `http://<host>:8080` erreichbar.
+
+## Deployment auf Proxmox (Docker-LXC mit GHCR-Image)
+
+Bei jedem Push auf `main` baut `.github/workflows/docker.yml` nach bestandenen Tests automatisch das `linux/amd64`-Image und pusht es nach `ghcr.io/<github-user>/<repo>:latest`.
+
+Auf dem Docker-LXC reicht dann [docker-compose.prod.yml](docker-compose.prod.yml) ohne Sourcecode:
+
+```bash
+# Bei privatem Repo einmalig auf dem Docker-LXC anmelden:
+# echo "<GITHUB_PAT_mit_read:packages>" | docker login ghcr.io -u <github-user> --password-stdin
+
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d
+```
+
+## GitHub Dependabot & Auto-Merge aktivieren
+
+`.github/dependabot.yml` prüft wöchentlich `pip`, `docker` und `github-actions`. Minor- und Patch-Updates werden über `.github/workflows/dependabot-auto-merge.yml` automatisch gemergt (Major-Updates bleiben manuell), sobald CI grün ist.
+
+Dafür einmalig im GitHub-Repo einstellen:
+1. **Settings → General → Pull Requests:** **Allow auto-merge** aktivieren.
+2. **Settings → Actions → General → Workflow permissions:** **Allow GitHub Actions to create and approve pull requests** aktivieren.
+3. **Settings → Rules → Rulesets (auf `main`):** **Require status checks to pass** mit `Run pytest` und `Verify Docker build (amd64)` aktivieren.
+
