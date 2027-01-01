@@ -5,10 +5,11 @@ from contextlib import asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
@@ -20,11 +21,13 @@ from app.paperless import PaperlessError
 
 load_dotenv()
 
+logger = logging.getLogger(__name__)
 BASE_DIR = Path(__file__).resolve().parent
 
 
 class SettingsPatch(BaseModel):
     auto_scan_enabled: bool | None = None
+    auto_duplex_enabled: bool | None = None
     auto_deskew: bool | None = None
     dpi: int | None = None
     color_mode: str | None = None
@@ -69,6 +72,33 @@ def create_app(
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
     templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
+    @app.middleware("http")
+    async def security_middleware(request: Request, call_next):
+        # Block cross-site browser CSRF on mutating API calls while keeping curl/HA clients working
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path.startswith("/api/"):
+            fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+            if fetch_site == "cross-site":
+                return JSONResponse(status_code=403, content={"detail": "Cross-site Anfrage blockiert."})
+
+            origin = (request.headers.get("origin") or "").strip()
+            if origin:
+                origin_host = urlsplit(origin).netloc.lower()
+                allowed_hosts = {
+                    h.strip().lower()
+                    for h in (
+                        request.headers.get("host"),
+                        request.headers.get("x-forwarded-host"),
+                    )
+                    if h and h.strip()
+                }
+                if not origin_host or origin_host not in allowed_hosts:
+                    return JSONResponse(status_code=403, content={"detail": "Ungültiger Origin-Header."})
+
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("Referrer-Policy", "same-origin")
+        return response
+
     def _get_manager(request: Request) -> ScanManager:
         return request.app.state.manager
 
@@ -79,7 +109,8 @@ def create_app(
             return HTTPException(status_code=400, detail=str(exc))
         if isinstance(exc, (EsclError, PaperlessError)):
             return HTTPException(status_code=502, detail=str(exc))
-        return HTTPException(status_code=500, detail=str(exc))
+        logger.exception("Unerwarteter Serverfehler: %s", exc)
+        return HTTPException(status_code=500, detail="Interner Serverfehler.")
 
     @app.get("/", response_class=HTMLResponse)
     async def index(request: Request) -> HTMLResponse:
@@ -122,6 +153,7 @@ def create_app(
         try:
             return mgr.update_settings(
                 auto_scan_enabled=payload.auto_scan_enabled,
+                auto_duplex_enabled=payload.auto_duplex_enabled,
                 auto_deskew=payload.auto_deskew,
                 dpi=payload.dpi,
                 color_mode=payload.color_mode,
@@ -161,6 +193,15 @@ def create_app(
         mgr = _get_manager(request)
         try:
             info = await mgr.finish_duplex_backs()
+            return {"result": asdict(info), "state": mgr.get_state()}
+        except Exception as exc:
+            raise _handle_error(exc) from exc
+
+    @app.post("/api/duplex/send-fronts")
+    async def api_duplex_send_fronts(request: Request) -> dict[str, Any]:
+        mgr = _get_manager(request)
+        try:
+            info = await mgr.send_duplex_fronts_only()
             return {"result": asdict(info), "state": mgr.get_state()}
         except Exception as exc:
             raise _handle_error(exc) from exc

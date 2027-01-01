@@ -12,6 +12,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     DEFAULT_DPI=300 \
     DEFAULT_COLOR_MODE=RGB24 \
     AUTO_SCAN_ENABLED=true \
+    AUTO_DUPLEX_ENABLED=false \
     AUTO_DESKEW=true
 
 WORKDIR /app
@@ -21,7 +22,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app/ ./app/
 
-RUN mkdir -p /consume && chmod 0777 /consume && chmod -R a+rX /app
+RUN mkdir -p /consume && chown 1000:1000 /consume && chmod 0775 /consume && chmod -R a+rX /app
+
+USER 1000:1000
 
 EXPOSE 8000
 

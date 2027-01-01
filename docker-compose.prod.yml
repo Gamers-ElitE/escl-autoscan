@@ -3,7 +3,7 @@
 # Empfohlen bei separatem Paperless-LXC (kein Bind-Mount/NFS nötig):
 #   PAPERLESS_URL und PAPERLESS_API_TOKEN in .env setzen -> Upload direkt per Paperless-API.
 #
-# Alternativ (ohne Paperless-API, über gemeinsamen consume-Ordner):
+# Alternativ (im selben Paperless-Stack über gemeinsamen consume-Ordner):
 #   PAPERLESS_URL leer lassen und das volumes-Mapping unten einkommentieren.
 
 services:
@@ -12,6 +12,11 @@ services:
     container_name: escl-autoscan
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
+    read_only: true
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
     ports:
       - "${PORT:-8080}:8000"
     environment:
@@ -28,9 +33,10 @@ services:
       DEFAULT_DPI: "${DEFAULT_DPI:-300}"
       DEFAULT_COLOR_MODE: "${DEFAULT_COLOR_MODE:-RGB24}"
       AUTO_SCAN_ENABLED: "${AUTO_SCAN_ENABLED:-true}"
+      AUTO_DUPLEX_ENABLED: "${AUTO_DUPLEX_ENABLED:-false}"
       AUTO_DESKEW: "${AUTO_DESKEW:-true}"
       LOG_LEVEL: "${LOG_LEVEL:-INFO}"
       TZ: "${TZ:-Europe/Berlin}"
     # Optional nur nötig, wenn ohne PAPERLESS_URL (consume-Ordner) oder mit Fallback gearbeitet wird:
     # volumes:
-    #   - "${HOST_CONSUME_DIR:-./consume}:${CONSUME_DIR:-/consume}"
+    #   - "${HOST_CONSUME_DIR:-/opt/paperless/consume}:${CONSUME_DIR:-/consume}"
