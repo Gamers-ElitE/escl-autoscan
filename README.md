@@ -1,6 +1,6 @@
 # eSCL Auto-Scanner für HP OfficeJet 8010 → Paperless-ngx
 
-Schlankes, Docker-fähiges Python-Projekt (`FastAPI` + `uvicorn` + `httpx` + `img2pdf` + `Jinja2`), das per eSCL-Protokoll den Dokumenteneinzug (ADF) eines HP OfficeJet 8010 überwacht und gescannte Dokumente direkt als PDF atomar in den `consume`-Ordner von Paperless-ngx ablegt.
+Schlankes, Docker-fähiges Python-Projekt (`FastAPI` + `uvicorn` + `httpx` + `img2pdf` + `Jinja2`), das per eSCL-Protokoll den Dokumenteneinzug (ADF) und das Flachbett eines eSCL-Scanners (getestet mit HP OfficeJet 8010) steuert und gescannte Dokumente direkt als PDF an Paperless-ngx übergibt – wahlweise per **Paperless-API** oder atomar in den **`consume`-Ordner**.
 
 ## Funktionen
 
@@ -33,7 +33,7 @@ Schlankes, Docker-fähiges Python-Projekt (`FastAPI` + `uvicorn` + `httpx` + `im
 | `HOST_CONSUME_DIR` | `./consume` | Pfad zum Paperless-ngx `consume`-Ordner auf dem Host |
 | `PUID` / `PGID` | `1000` / `1000` | Benutzer-/Gruppen-ID im Container für Dateirechte im `consume`-Ordner |
 | `PORT` | `8080` | Host-Port für die Web-UI |
-| `TZ` | `Europe/Berlin` | Zeitzone für Dateinamen und `QUIET_HOURS` |
+| `TZ` | `Europe/Berlin` | Zeitzone für Zeitstempel (UI/Logs) und `QUIET_HOURS` |
 | `POLL_INTERVAL` | `4.0` | Leerlauf-Abfrageintervall (Sekunden) |
 | `OFFLINE_POLL_INTERVAL` | `30.0` | Maximales Backoff-Intervall bei Offline-Drucker (Sekunden) |
 | `DEBOUNCE_SECONDS` | `3.5` | Wartezeit nach Papiererkennung im ADF |
@@ -54,23 +54,36 @@ docker compose up -d --build
 
 Danach ist die Web-UI unter `http://<host>:8080` erreichbar.
 
-## Deployment auf Proxmox (Docker-LXC mit GHCR-Image)
+## Deployment (GHCR-Image / Paperless-Stack)
 
-Bei jedem Push auf `main` baut `.github/workflows/docker.yml` nach bestandenen Tests automatisch das `linux/amd64`-Image und pusht es nach `ghcr.io/<github-user>/<repo>:latest`.
+Bei jedem Push auf `main` baut `.github/workflows/docker.yml` nach bestandenen Tests automatisch das `linux/amd64`-Image `ghcr.io/gamers-elite/escl-autoscan:latest`.
 
-Auf dem Docker-LXC reicht dann [docker-compose.prod.yml](docker-compose.prod.yml) ohne Sourcecode:
+Direkt als zusätzlicher Service in einer bestehenden Paperless-ngx `docker-compose.yml`:
 
-```bash
-# Bei privatem Repo einmalig auf dem Docker-LXC anmelden:
-# echo "<GITHUB_PAT_mit_read:packages>" | docker login ghcr.io -u <github-user> --password-stdin
-
-docker compose -f docker-compose.prod.yml pull
-docker compose -f docker-compose.prod.yml up -d
+```yaml
+  escl-autoscan:
+    image: ghcr.io/gamers-elite/escl-autoscan:latest
+    container_name: escl-autoscan
+    restart: unless-stopped
+    user: "1000:1000"  # passend zu /opt/paperless/consume
+    ports:
+      - "8080:8000"
+    environment:
+      PRINTER_URL: "https://192.168.1.100"
+      TZ: "Europe/Berlin"
+    volumes:
+      - /opt/paperless/consume:/consume
+    cap_drop:
+      - ALL
+    tmpfs:
+      - /tmp
 ```
+
+Für getrennte Hosts/LXCs steht außerdem [docker-compose.prod.yml](docker-compose.prod.yml) (inkl. Paperless-API-Upload ohne Volume-Mount) bereit.
 
 ## GitHub Dependabot & Auto-Merge aktivieren
 
-`.github/dependabot.yml` prüft wöchentlich `pip`, `docker` und `github-actions`. Minor- und Patch-Updates werden über `.github/workflows/dependabot-auto-merge.yml` automatisch gemergt (Major-Updates bleiben manuell), sobald CI grün ist.
+`.github/dependabot.yml` prüft monatlich gruppiert `pip`, `docker` und `github-actions`. Minor- und Patch-Updates werden über `.github/workflows/dependabot-auto-merge.yml` automatisch gemergt (Major-Updates bleiben manuell), sobald CI grün ist.
 
 Dafür einmalig im GitHub-Repo einstellen:
 1. **Settings → General → Pull Requests:** **Allow auto-merge** aktivieren.
