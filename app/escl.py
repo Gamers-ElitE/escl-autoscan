@@ -18,6 +18,9 @@ ESCL_NS = {
     "pwg": "http://www.pwg.org/schemas/2010/12/sm",
 }
 
+MAX_PAGES_PER_JOB = 100
+MAX_PAGE_BYTES = 50 * 1024 * 1024  # 50 MiB safety limit per scanned page
+
 InputSource = Literal["Feeder", "Platen"]
 
 
@@ -67,12 +70,16 @@ def parse_make_and_model(xml_text: str) -> str | None:
 def normalize_job_location(printer_url: str, location: str) -> str:
     """
     Normalize a Location header returned by POST /eSCL/ScanJobs so scheme and host
-    always match PRINTER_URL (HP printers frequently return http:// or .local hosts).
+    always match PRINTER_URL (HP printers frequently return http:// or .local hosts),
+    and enforce that the path stays under /eSCL/.
     """
     base = urlsplit(printer_url.rstrip("/") + "/")
     resolved = urljoin(printer_url.rstrip("/") + "/", location.strip())
     parsed = urlsplit(resolved)
-    return urlunsplit((base.scheme, base.netloc, parsed.path.rstrip("/"), parsed.query, ""))
+    clean_path = parsed.path.rstrip("/")
+    if not clean_path.startswith("/eSCL/") or ".." in clean_path.split("/"):
+        raise EsclJobError(f"Ungültiger eSCL-Job-Pfad im Location-Header: {location!r}")
+    return urlunsplit((base.scheme, base.netloc, clean_path, parsed.query, ""))
 
 
 def build_scan_settings_xml(
@@ -124,7 +131,7 @@ class EsclClient:
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(
             verify=False,
-            follow_redirects=True,
+            follow_redirects=False,
             timeout=httpx.Timeout(connect=connect_timeout, read=scan_timeout, write=15.0, pool=5.0),
         )
 
@@ -226,6 +233,14 @@ class EsclClient:
                     data = resp.content
                     if not data:
                         raise EsclJobError("Leere Bilddaten vom Drucker empfangen.")
+                    if len(data) > MAX_PAGE_BYTES:
+                        raise EsclJobError(
+                            f"Gescannte Seite überschreitet Größenlimit ({len(data)} Bytes)."
+                        )
+                    if len(pages) >= MAX_PAGES_PER_JOB:
+                        raise EsclJobError(
+                            f"Maximale Seitenanzahl pro Job ({MAX_PAGES_PER_JOB}) überschritten."
+                        )
                     pages.append(data)
                     logger.info("Seite %d empfangen (%d Bytes).", len(pages), len(data))
                     if on_page is not None:

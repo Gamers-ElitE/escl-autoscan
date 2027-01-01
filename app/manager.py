@@ -87,6 +87,7 @@ class ScanManager:
 
         # Runtime configurable scan settings
         self.auto_scan_enabled: bool = settings.auto_scan_enabled
+        self.auto_duplex_enabled: bool = settings.auto_duplex_enabled
         self.auto_deskew: bool = settings.auto_deskew
         self.dpi: int = settings.default_dpi
         self.color_mode: ColorMode = settings.default_color_mode
@@ -180,7 +181,7 @@ class ScanManager:
             self._adf_loaded_since is None
             or not self.auto_scan_enabled
             or self.is_quiet_hours_now()
-            or self.duplex_active
+            or (self.duplex_active and not self.auto_duplex_enabled)
             or self.is_scanning
             or self._adf_wait_for_empty
         ):
@@ -301,6 +302,7 @@ class ScanManager:
         self,
         *,
         auto_scan_enabled: bool | None = None,
+        auto_duplex_enabled: bool | None = None,
         auto_deskew: bool | None = None,
         dpi: int | None = None,
         color_mode: str | None = None,
@@ -316,6 +318,12 @@ class ScanManager:
             if auto_scan_enabled != self.auto_scan_enabled:
                 wake_needed = True
             self.auto_scan_enabled = auto_scan_enabled
+
+        if auto_duplex_enabled is not None:
+            if auto_duplex_enabled != self.auto_duplex_enabled:
+                self._adf_loaded_since = None
+                wake_needed = True
+            self.auto_duplex_enabled = auto_duplex_enabled
 
         if auto_deskew is not None:
             self.auto_deskew = auto_deskew
@@ -388,6 +396,7 @@ class ScanManager:
             },
             "settings": {
                 "auto_scan_enabled": self.auto_scan_enabled,
+                "auto_duplex_enabled": self.auto_duplex_enabled,
                 "auto_deskew": self.auto_deskew,
                 "dpi": self.dpi,
                 "color_mode": self.color_mode,
@@ -410,7 +419,12 @@ class ScanManager:
                 "operation": self.active_operation,
                 "pages_scanned": self.active_pages_scanned,
                 "debounce_remaining": self._debounce_remaining(),
-                "auto_scan_paused_for_duplex": self.auto_scan_enabled and self.duplex_active,
+                "auto_scan_paused_for_duplex": (
+                    self.auto_scan_enabled and self.duplex_active and not self.auto_duplex_enabled
+                ),
+                "auto_duplex_waiting_backs": (
+                    self.auto_scan_enabled and self.auto_duplex_enabled and self.duplex_active
+                ),
                 "quiet_hours_active": quiet_active,
                 "polling_mode": mode,
                 "next_poll_seconds": round(delay, 1) if delay is not None else None,
@@ -504,16 +518,17 @@ class ScanManager:
             return
 
         # Paper is loaded in ADF
+        duplex_blocks_autoscan = self.duplex_active and not self.auto_duplex_enabled
         should_auto_scan = (
             self.auto_scan_enabled
             and not self.is_quiet_hours_now()
-            and not self.duplex_active
+            and not duplex_blocks_autoscan
             and not self.is_scanning
             and not self._adf_wait_for_empty
             and status.state == "Idle"
         )
         if not should_auto_scan:
-            if not self.auto_scan_enabled or self.is_quiet_hours_now() or self.duplex_active:
+            if not self.auto_scan_enabled or self.is_quiet_hours_now() or duplex_blocks_autoscan:
                 self._adf_loaded_since = None
             return
 
@@ -532,7 +547,13 @@ class ScanManager:
 
     async def _trigger_auto_scan(self) -> None:
         try:
-            await self._run_adf_to_pdf(source_label="Auto-Scan (ADF)", prefix="auto_adf")
+            if self.auto_duplex_enabled:
+                if self.duplex_active:
+                    await self.finish_duplex_backs()
+                else:
+                    await self.start_duplex_fronts()
+            else:
+                await self._run_adf_to_pdf(source_label="Auto-Scan (ADF)", prefix="auto_adf")
         except ScanBusyError:
             logger.debug("Auto-Scan übersprungen, da bereits ein Scan läuft.")
         except Exception as exc:
@@ -688,28 +709,44 @@ class ScanManager:
 
         self._adf_wait_for_empty = True
         self._adf_loaded_since = None
-        pages = await self._execute_scan(
-            operation_label="Duplex: Vorderseiten",
-            input_source="Feeder",
-        )
-        if not pages:
-            raise WorkflowError("Keine Vorderseiten im Einzug erkannt.")
+        try:
+            pages = await self._execute_scan(
+                operation_label="Duplex: Vorderseiten",
+                input_source="Feeder",
+            )
+            if not pages:
+                raise WorkflowError("Keine Vorderseiten im Einzug erkannt.")
 
-        self._clear_duplex_files()
-        for idx, data in enumerate(pages, start=1):
-            file_path = self._duplex_dir / f"front_{idx:04d}.jpg"
-            await asyncio.to_thread(file_path.write_bytes, data)
-            self._duplex_front_files.append(file_path)
+            self._clear_duplex_files()
+            for idx, data in enumerate(pages, start=1):
+                file_path = self._duplex_dir / f"front_{idx:04d}.jpg"
+                await asyncio.to_thread(file_path.write_bytes, data)
+                self._duplex_front_files.append(file_path)
 
-        self.last_scan = LastScanInfo(
-            timestamp=self._now_iso(),
-            source="Duplex (Vorderseiten)",
-            pages=len(pages),
-            filename=None,
-            status="ok",
-            message=f"{len(pages)} Vorderseite(n) zwischengespeichert. Stapel wenden und Rückseiten scannen.",
-        )
-        return self.get_state()
+            next_hint = (
+                "Stapel wenden und einlegen – Rückseiten starten automatisch."
+                if self.auto_scan_enabled and self.auto_duplex_enabled
+                else "Stapel wenden und Rückseiten scannen."
+            )
+            self.last_scan = LastScanInfo(
+                timestamp=self._now_iso(),
+                source="Duplex (Vorderseiten)",
+                pages=len(pages),
+                filename=None,
+                status="ok",
+                message=f"{len(pages)} Vorderseite(n) zwischengespeichert. {next_hint}",
+            )
+            return self.get_state()
+        except Exception as exc:
+            self.last_scan = LastScanInfo(
+                timestamp=self._now_iso(),
+                source="Duplex (Vorderseiten)",
+                pages=0,
+                filename=None,
+                status="error",
+                message=str(exc),
+            )
+            raise
 
     async def finish_duplex_backs(self) -> LastScanInfo:
         """Scan back pages via ADF, reverse them, interleave with fronts, and save PDF."""
@@ -719,35 +756,69 @@ class ScanManager:
             raise ScanBusyError("Es läuft bereits ein aktiver Scan-Vorgang.")
 
         self._adf_wait_for_empty = True
-        backs = await self._execute_scan(
-            operation_label="Duplex: Rückseiten",
-            input_source="Feeder",
-        )
-        if not backs:
-            raise WorkflowError(
-                "Keine Rückseiten im Einzug erkannt. Vorderseiten bleiben gespeichert – "
-                "bitte Stapel einlegen und erneut versuchen."
+        try:
+            backs = await self._execute_scan(
+                operation_label="Duplex: Rückseiten",
+                input_source="Feeder",
             )
+            if not backs:
+                raise WorkflowError(
+                    "Keine Rückseiten im Einzug erkannt. Vorderseiten bleiben gespeichert – "
+                    "bitte Stapel einlegen und erneut versuchen."
+                )
+
+            fronts = [await asyncio.to_thread(path.read_bytes) for path in self._duplex_front_files]
+            merged = interleave_duplex_pages(fronts, backs)
+
+            filename, delivery_note = await self._deliver_pdf(merged, prefix="duplex")
+            self._clear_duplex_files()
+
+            warning = ""
+            if len(fronts) != len(backs):
+                warning = (
+                    f" Hinweis: Ungleiche Seitenzahl ({len(fronts)} Vorder- vs. {len(backs)} Rückseiten)."
+                )
+
+            info = LastScanInfo(
+                timestamp=self._now_iso(),
+                source="Duplex (ADF)",
+                pages=len(merged),
+                filename=filename,
+                status="ok",
+                message=f"{len(merged)} Duplex-Seiten {delivery_note}.{warning}",
+            )
+            self.last_scan = info
+            return info
+        except Exception as exc:
+            self.last_scan = LastScanInfo(
+                timestamp=self._now_iso(),
+                source="Duplex (Rückseiten)",
+                pages=0,
+                filename=None,
+                status="error",
+                message=str(exc),
+            )
+            raise
+
+    async def send_duplex_fronts_only(self) -> LastScanInfo:
+        """Deliver buffered duplex front pages as a simplex PDF (escape hatch for single-sided sheets)."""
+        if not self._duplex_front_files:
+            raise WorkflowError("Keine gespeicherten Vorderseiten vorhanden.")
+        if self._scan_lock.locked():
+            raise ScanBusyError("Bitte warten, bis der aktuelle Scan abgeschlossen ist.")
 
         fronts = [await asyncio.to_thread(path.read_bytes) for path in self._duplex_front_files]
-        merged = interleave_duplex_pages(fronts, backs)
-
-        filename, delivery_note = await self._deliver_pdf(merged, prefix="duplex")
+        filename, delivery_note = await self._deliver_pdf(fronts, prefix="adf")
         self._clear_duplex_files()
-
-        warning = ""
-        if len(fronts) != len(backs):
-            warning = (
-                f" Hinweis: Ungleiche Seitenzahl ({len(fronts)} Vorder- vs. {len(backs)} Rückseiten)."
-            )
+        self._adf_loaded_since = None
 
         info = LastScanInfo(
             timestamp=self._now_iso(),
-            source="Duplex (ADF)",
-            pages=len(merged),
+            source="Nur Vorderseiten",
+            pages=len(fronts),
             filename=filename,
             status="ok",
-            message=f"{len(merged)} Duplex-Seiten {delivery_note}.{warning}",
+            message=f"{len(fronts)} Vorderseite(n) {delivery_note}.",
         )
         self.last_scan = info
         return info

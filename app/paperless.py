@@ -28,7 +28,7 @@ class PaperlessClient:
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(
             verify=verify_ssl,
-            follow_redirects=True,
+            follow_redirects=False,
             timeout=httpx.Timeout(connect=5.0, read=timeout, write=timeout, pool=5.0),
         )
 

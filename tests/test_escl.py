@@ -64,6 +64,19 @@ def test_normalize_job_location(location: str, expected: str):
     assert normalize_job_location("https://192.168.1.100", location) == expected
 
 
+@pytest.mark.parametrize(
+    "bad_location",
+    [
+        "https://192.168.1.100/admin/reboot",
+        "/etc/passwd",
+        "/eSCL/../../admin",
+    ],
+)
+def test_normalize_job_location_rejects_invalid_paths(bad_location: str):
+    with pytest.raises(EsclJobError):
+        normalize_job_location("https://192.168.1.100", bad_location)
+
+
 def test_build_scan_settings_xml():
     xml = build_scan_settings_xml(input_source="Feeder", dpi=300, color_mode="RGB24")
     assert "<pwg:InputSource>Feeder</pwg:InputSource>" in xml

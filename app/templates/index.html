@@ -93,9 +93,26 @@
       <p id="duplex-pause-note" class="notice hidden">
         Auto-Scan pausiert, solange eine Duplex-Sitzung auf Rückseiten wartet.
       </p>
+      <p id="auto-duplex-wait-note" class="notice hidden">
+        Auto-Duplex aktiv: Vorderseiten im Speicher – gewendeten Stapel für Rückseiten einlegen.
+      </p>
       <p id="quiet-active-note" class="notice hidden">
         Nachtruhe aktiv – Auto-Scan und Hintergrund-Polling pausieren.
       </p>
+
+      <div class="divider"></div>
+
+      <!-- Auto-Duplex -->
+      <div class="row-between" id="auto-duplex-row">
+        <div>
+          <span class="setting-title">Auto-Duplex (Stapel-Modus)</span>
+          <p class="hint">1. Einlegen = Vorderseiten, 2. Einlegen (gewendet) = Rückseiten &amp; automatisch zusammenfügen.</p>
+        </div>
+        <label class="switch" aria-label="Auto-Duplex umschalten">
+          <input type="checkbox" id="toggle-autoduplex" {% if state.settings.auto_duplex_enabled %}checked{% endif %}>
+          <span class="slider"></span>
+        </label>
+      </div>
 
       <div class="divider"></div>
 
@@ -202,9 +219,14 @@
         <button type="button" id="btn-duplex-finish" class="btn btn-success btn-full">
           Rückseiten scannen &amp; zusammenfügen
         </button>
-        <button type="button" id="btn-duplex-cancel" class="btn btn-ghost btn-full">
-          Duplex abbrechen
-        </button>
+        <div class="actions-row">
+          <button type="button" id="btn-duplex-send-fronts" class="btn btn-secondary">
+            Nur Vorderseiten senden
+          </button>
+          <button type="button" id="btn-duplex-cancel" class="btn btn-ghost">
+            Duplex abbrechen
+          </button>
+        </div>
       </div>
     </section>
 

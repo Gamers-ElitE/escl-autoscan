@@ -267,6 +267,60 @@ async def test_platen_workflow_multipage_and_remove_last(tmp_path: Path):
         await mgr.stop()
 
 
+@pytest.mark.asyncio
+async def test_auto_duplex_batch_workflow_and_send_fronts_only(tmp_path: Path):
+    fake = FakeEsclClient()
+    fake.scan_batches = [
+        [_jpeg((255, 0, 0)), _jpeg((0, 255, 0))],  # Doc 1 fronts
+        [_jpeg((0, 0, 255)), _jpeg((255, 255, 0))],  # Doc 1 backs
+        [_jpeg((50, 50, 50))],  # Doc 2 single-sided front (sent via send-fronts)
+    ]
+    mgr = ScanManager(
+        _make_settings(tmp_path, debounce_seconds=0.02, auto_scan_enabled=True, auto_duplex_enabled=True),
+        escl_client=fake,
+    )
+
+    try:
+        # 1. Load Doc 1 fronts -> auto-starts duplex front scan
+        fake.status = ScannerStatus(state="Idle", adf_state="ScannerAdfLoaded")
+        await mgr.poll_once()
+        await asyncio.sleep(0.03)
+        await mgr.poll_once()
+        assert mgr.duplex_active is True
+        assert mgr.get_state()["duplex"]["front_pages"] == 2
+        assert mgr.get_state()["activity"]["auto_duplex_waiting_backs"] is True
+        assert mgr.get_state()["activity"]["auto_scan_paused_for_duplex"] is False
+
+        # 2. Empty ADF, then load flipped Doc 1 backs -> auto-finishes duplex PDF
+        fake.status = ScannerStatus(state="Idle", adf_state="ScannerAdfEmpty")
+        await mgr.poll_once()
+        fake.status = ScannerStatus(state="Idle", adf_state="ScannerAdfLoaded")
+        await mgr.poll_once()
+        await asyncio.sleep(0.03)
+        await mgr.poll_once()
+        assert mgr.duplex_active is False
+        duplex_pdfs = list(tmp_path.glob("duplex_*.pdf"))
+        assert len(duplex_pdfs) == 1
+        assert not any(ch.isdigit() for ch in duplex_pdfs[0].name)
+
+        # 3. Empty ADF, load Doc 2 (turns out to be single-sided) -> send fronts only
+        fake.status = ScannerStatus(state="Idle", adf_state="ScannerAdfEmpty")
+        await mgr.poll_once()
+        fake.status = ScannerStatus(state="Idle", adf_state="ScannerAdfLoaded")
+        await mgr.poll_once()
+        await asyncio.sleep(0.03)
+        await mgr.poll_once()
+        assert mgr.duplex_active is True
+
+        info = await mgr.send_duplex_fronts_only()
+        assert info.status == "ok"
+        assert info.pages == 1
+        assert mgr.duplex_active is False
+        assert len(list(tmp_path.glob("adf_*.pdf"))) == 1
+    finally:
+        await mgr.stop()
+
+
 def test_fastapi_ui_quiet_hours_and_refresh(tmp_path: Path):
     fake = FakeEsclClient()
     fake.scan_batches = [[_jpeg((100, 150, 200))]]
@@ -276,13 +330,23 @@ def test_fastapi_ui_quiet_hours_and_refresh(tmp_path: Path):
     with TestClient(app) as client:
         html_resp = client.get("/")
         assert html_resp.status_code == 200
+        assert html_resp.headers.get("x-content-type-options") == "nosniff"
         assert "Nachtruhe (Quiet Hours)" in html_resp.text
+        assert "Auto-Duplex (Stapel-Modus)" in html_resp.text
+        assert "Nur Vorderseiten senden" in html_resp.text
         assert "Aktualisieren" in html_resp.text
+
+        # Cross-site CSRF attempts must be blocked
+        csrf_site = client.post("/api/refresh", headers={"Sec-Fetch-Site": "cross-site"})
+        assert csrf_site.status_code == 403
+        csrf_origin = client.post("/api/refresh", headers={"Origin": "https://evil.example"})
+        assert csrf_origin.status_code == 403
 
         patch = client.post(
             "/api/settings",
             json={
                 "auto_scan_enabled": False,
+                "auto_duplex_enabled": True,
                 "auto_deskew": False,
                 "dpi": 200,
                 "color_mode": "Grayscale8",
@@ -294,6 +358,7 @@ def test_fastapi_ui_quiet_hours_and_refresh(tmp_path: Path):
         assert patch.status_code == 200
         body = patch.json()
         assert body["settings"]["auto_scan_enabled"] is False
+        assert body["settings"]["auto_duplex_enabled"] is True
         assert body["settings"]["auto_deskew"] is False
         assert body["settings"]["dpi"] == 200
         assert body["settings"]["color_mode"] == "Grayscale8"

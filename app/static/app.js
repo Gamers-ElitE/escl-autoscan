@@ -28,8 +28,11 @@
     activityText: $("activity-text"),
     btnCancelScan: $("btn-cancel-scan"),
     toggleAutoscan: $("toggle-autoscan"),
+    toggleAutoduplex: $("toggle-autoduplex"),
+    autoDuplexRow: $("auto-duplex-row"),
     toggleDeskew: $("toggle-deskew"),
     duplexPauseNote: $("duplex-pause-note"),
+    autoDuplexWaitNote: $("auto-duplex-wait-note"),
     quietActiveNote: $("quiet-active-note"),
     toggleQuiet: $("toggle-quiet"),
     quietTimeRow: $("quiet-time-row"),
@@ -44,6 +47,7 @@
     duplexStepText: $("duplex-step-text"),
     btnDuplexStart: $("btn-duplex-start"),
     btnDuplexFinish: $("btn-duplex-finish"),
+    btnDuplexSendFronts: $("btn-duplex-send-fronts"),
     btnDuplexCancel: $("btn-duplex-cancel"),
     platenBadge: $("platen-badge"),
     platenIdleActions: $("platen-idle-actions"),
@@ -171,7 +175,14 @@
       els.activityBanner.classList.remove("hidden");
     } else if (activity.debounce_remaining !== null && activity.debounce_remaining !== undefined) {
       const sec = activity.debounce_remaining.toFixed(1).replace(".", ",");
-      els.activityText.textContent = `Papier erkannt – Auto-Scan startet in ${sec} s…`;
+      if (settings.auto_duplex_enabled) {
+        const label = duplex.active
+          ? `Rückseiten erkannt – Auto-Duplex startet in ${sec} s…`
+          : `Vorderseiten erkannt – Auto-Duplex startet in ${sec} s…`;
+        els.activityText.textContent = label;
+      } else {
+        els.activityText.textContent = `Papier erkannt – Auto-Scan startet in ${sec} s…`;
+      }
       els.activitySpinner.classList.remove("hidden");
       els.btnCancelScan.classList.add("hidden");
       els.activityBanner.classList.remove("hidden");
@@ -195,8 +206,15 @@
 
     // Settings
     els.toggleAutoscan.checked = Boolean(settings.auto_scan_enabled);
+    els.toggleAutoduplex.checked = Boolean(settings.auto_duplex_enabled);
+    els.autoDuplexRow.classList.toggle("disabled-row", !settings.auto_scan_enabled);
     els.toggleDeskew.checked = Boolean(settings.auto_deskew);
     els.duplexPauseNote.classList.toggle("hidden", !activity.auto_scan_paused_for_duplex);
+    els.autoDuplexWaitNote.classList.toggle("hidden", !activity.auto_duplex_waiting_backs);
+    if (activity.auto_duplex_waiting_backs) {
+      els.autoDuplexWaitNote.textContent =
+        `Auto-Duplex aktiv: ${duplex.front_pages} Vorderseite(n) gespeichert – gewendeten Stapel einlegen, Rückseiten starten automatisch.`;
+    }
     els.quietActiveNote.classList.toggle("hidden", !activity.quiet_hours_active);
     if (activity.quiet_hours_active) {
       els.quietActiveNote.textContent =
@@ -229,8 +247,9 @@
       els.duplexBadge.classList.remove("hidden");
       els.duplexIdleActions.classList.add("hidden");
       els.duplexActiveActions.classList.remove("hidden");
-      els.duplexStepText.textContent =
-        `${duplex.front_pages} Vorderseite(n) zwischengespeichert. Stapel umdrehen, erneut in den Einzug legen und Rückseiten scannen.`;
+      els.duplexStepText.textContent = activity.auto_duplex_waiting_backs
+        ? `${duplex.front_pages} Vorderseite(n) gespeichert. Gewendeten Stapel einlegen – Auto-Duplex startet automatisch (oder Button tippen).`
+        : `${duplex.front_pages} Vorderseite(n) zwischengespeichert. Stapel umdrehen, erneut in den Einzug legen und Rückseiten scannen.`;
     } else {
       els.duplexBadge.classList.add("hidden");
       els.duplexIdleActions.classList.remove("hidden");
@@ -260,12 +279,16 @@
     els.btnPlatenSend.disabled = activity.is_scanning || busyRequest;
     els.btnPlatenRemove.disabled = activity.is_scanning || busyRequest;
     els.btnPlatenCancel.disabled = activity.is_scanning || busyRequest;
+    els.btnDuplexSendFronts.disabled = activity.is_scanning || busyRequest;
     els.btnDuplexCancel.disabled = activity.is_scanning || busyRequest;
   }
 
   async function apiRequest(url, options = {}) {
     const resp = await fetch(url, {
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "fetch",
+      },
       ...options,
     });
     const data = await resp.json().catch(() => ({}));
@@ -362,6 +385,16 @@
     );
   });
 
+  els.toggleAutoduplex.addEventListener("change", () => {
+    const enabled = els.toggleAutoduplex.checked;
+    saveSettings(
+      { auto_duplex_enabled: enabled },
+      enabled
+        ? "Auto-Duplex aktiviert (1. Einlegen Vorderseiten, 2. Einlegen Rückseiten)."
+        : "Auto-Duplex deaktiviert (normaler Simplex Auto-Scan)."
+    );
+  });
+
   els.toggleDeskew.addEventListener("change", () => {
     const enabled = els.toggleDeskew.checked;
     saveSettings(
@@ -419,6 +452,7 @@
     runAction("/api/duplex/start", { successMessage: "Vorderseiten gescannt. Bitte Stapel umdrehen." })
   );
   els.btnDuplexFinish.addEventListener("click", () => runAction("/api/duplex/finish"));
+  els.btnDuplexSendFronts.addEventListener("click", () => runAction("/api/duplex/send-fronts"));
   els.btnDuplexCancel.addEventListener("click", () =>
     runAction("/api/duplex/cancel", { successMessage: "Duplex-Sitzung verworfen." })
   );

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import secrets
-from datetime import datetime
+import string
 from pathlib import Path
 from typing import Sequence
 
@@ -36,10 +36,13 @@ def build_pdf_bytes(jpeg_pages: Sequence[bytes]) -> bytes:
     return img2pdf.convert(list(jpeg_pages), rotation=img2pdf.Rotation.ifvalid)
 
 
+_FILENAME_ALPHABET = string.ascii_lowercase
+
+
 def generate_scan_filename(prefix: str = "scan") -> str:
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    token = secrets.token_hex(3)
-    return f"{prefix}_{timestamp}_{token}.pdf"
+    """Generate a unique filename without digits so Paperless-ngx never parses a filename date."""
+    token = "".join(secrets.choice(_FILENAME_ALPHABET) for _ in range(8))
+    return f"{prefix}_{token}.pdf"
 
 
 def prepare_pdf(

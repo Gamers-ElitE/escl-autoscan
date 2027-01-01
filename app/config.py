@@ -130,6 +130,7 @@ class Settings:
     default_dpi: int
     default_color_mode: ColorMode
     auto_scan_enabled: bool
+    auto_duplex_enabled: bool = False
     auto_deskew: bool = True
     quiet_hours_enabled: bool = False
     quiet_hours_start: str = DEFAULT_QUIET_START
@@ -158,6 +159,7 @@ class Settings:
         default_dpi = _parse_dpi(os.getenv("DEFAULT_DPI"), default=300)
         default_color_mode = _parse_color_mode(os.getenv("DEFAULT_COLOR_MODE"), default="RGB24")
         auto_scan_enabled = _parse_bool(os.getenv("AUTO_SCAN_ENABLED"), default=True)
+        auto_duplex_enabled = _parse_bool(os.getenv("AUTO_DUPLEX_ENABLED"), default=False)
         auto_deskew = _parse_bool(os.getenv("AUTO_DESKEW"), default=True)
         quiet_enabled, quiet_start, quiet_end = parse_quiet_hours_env(os.getenv("QUIET_HOURS"))
         paperless_url = os.getenv("PAPERLESS_URL", "").strip().rstrip("/")
@@ -178,6 +180,7 @@ class Settings:
             default_dpi=default_dpi,
             default_color_mode=default_color_mode,
             auto_scan_enabled=auto_scan_enabled,
+            auto_duplex_enabled=auto_duplex_enabled,
             auto_deskew=auto_deskew,
             quiet_hours_enabled=quiet_enabled,
             quiet_hours_start=quiet_start,

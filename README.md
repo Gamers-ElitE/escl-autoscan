@@ -15,7 +15,8 @@ Schlankes, Docker-fähiges Python-Projekt (`FastAPI` + `uvicorn` + `httpx` + `im
 - **Flexible Übergabe an Paperless-ngx (API oder `consume`-Ordner):**
   - **Paperless-API (empfohlen für getrennte LXCs/Server):** Sobald `PAPERLESS_URL` + `PAPERLESS_API_TOKEN` gesetzt sind, werden fertige PDFs direkt an `POST /api/documents/post_document/` hochgeladen – ganz ohne Volume-Mount oder Rechte-Probleme (optional mit lokalem Backup-Fallback über `PAPERLESS_FALLBACK_TO_CONSUME=true`).
   - **Lokaler `consume`-Ordner:** Ohne API-Konfiguration erfolgt atomares Schreiben (`.<datei>.pdf.tmp` → `.pdf`, Modus `0664`) mit `PUID`/`PGID` (Default `1000:1000`).
-- **Mobilfreundliche Dark-Mode Web-UI:** Drucker-/ADF-Status mit „Aktualisieren“-Button, Auto-Scan- & Nachtruhe-Steuerung, DPI (`150`/`200`/`300`), Farbmodus (`RGB24`/`Grayscale8`/`BlackAndWhite1`), Duplex- und Flachbett-Workflow.
+- **Mobilfreundliche Dark-Mode Web-UI:** Drucker-/ADF-Status mit „Aktualisieren“-Button, Auto-Scan-, **Auto-Duplex-** & Nachtruhe-Steuerung, DPI (`150`/`200`/`300`), Farbmodus (`RGB24`/`Grayscale8`/`BlackAndWhite1`), Duplex- (inkl. „Nur Vorderseiten senden“) und Flachbett-Workflow.
+- **Datumsfreie Dateinamen:** Eindeutige Buchstaben-IDs ohne Ziffern (z. B. `duplex_kmpqxtrv.pdf`), damit Paperless-ngx immer das erkannte Dokumentdatum nutzt statt des Scan-Datums.
 
 ## Konfiguration
 
@@ -40,6 +41,7 @@ Schlankes, Docker-fähiges Python-Projekt (`FastAPI` + `uvicorn` + `httpx` + `im
 | `DEFAULT_DPI` | `300` | Standard-Auflösung (`150`, `200`, `300`) |
 | `DEFAULT_COLOR_MODE` | `RGB24` | `RGB24`, `Grayscale8` oder `BlackAndWhite1` |
 | `AUTO_SCAN_ENABLED` | `true` | Auto-Scan beim Start aktivieren |
+| `AUTO_DUPLEX_ENABLED` | `false` | Auto-Scan im Duplex-Stapelmodus (1. Einlegen Vorderseiten, 2. Einlegen Rückseiten) |
 | `AUTO_DESKEW` | `true` | Leicht schiefe Seiten (±7°) automatisch geraderücken |
 
 ## Start mit Docker Compose (lokal mit Build)
